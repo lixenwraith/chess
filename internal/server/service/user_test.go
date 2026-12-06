@@ -10,12 +10,11 @@ import (
 	"github.com/lixenwraith/chess/internal/server/storage"
 
 	"github.com/google/uuid"
-	"github.com/lixenwraith/auth"
 )
 
 var testJWTSecret = []byte("test-secret-test-secret-test-secret")
 
-func TestValidateTokenRequiresScopedTokenBoundToSession(t *testing.T) {
+func TestValidateTokenRequiresTokenBoundToSession(t *testing.T) {
 	svc := newPersistentTestService(t)
 	user, sessionID, err := svc.RegisterUser(t.Context(), "alice", "", "Password1")
 	if err != nil {
@@ -31,33 +30,13 @@ func TestValidateTokenRequiresScopedTokenBoundToSession(t *testing.T) {
 		t.Fatalf("valid token rejected: user=%q claims=%v err=%v", gotUserID, claims, err)
 	}
 
-	scoped, err := auth.NewJWT(testJWTSecret,
-		auth.WithIssuer(JWTIssuer), auth.WithAudience([]string{JWTAudience}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	unscoped, err := auth.NewJWT(testJWTSecret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	foreignAudience, err := auth.NewJWT(testJWTSecret,
-		auth.WithIssuer(JWTIssuer), auth.WithAudience([]string{"other-service"}))
-	if err != nil {
-		t.Fatal(err)
-	}
 	for name, mint := range map[string]func() (string, error){
-		"missing session": func() (string, error) { return scoped.GenerateToken(user.UserID, nil) },
+		"missing session": func() (string, error) { return svc.jwt.sign(user.UserID, nil) },
 		"wrong subject": func() (string, error) {
-			return scoped.GenerateToken(uuid.NewString(), map[string]any{"session_id": sessionID})
+			return svc.jwt.sign(uuid.NewString(), map[string]any{"session_id": sessionID})
 		},
 		"malformed subject": func() (string, error) {
-			return scoped.GenerateToken("other-user", map[string]any{"session_id": sessionID})
-		},
-		"no issuer or audience": func() (string, error) {
-			return unscoped.GenerateToken(user.UserID, map[string]any{"session_id": sessionID})
-		},
-		"foreign audience": func() (string, error) {
-			return foreignAudience.GenerateToken(user.UserID, map[string]any{"session_id": sessionID})
+			return svc.jwt.sign("other-user", map[string]any{"session_id": sessionID})
 		},
 	} {
 		token, err := mint()

@@ -27,10 +27,10 @@ loaded from its rows by its next request (see Resume below).
 #### Long-Polling Registry (`internal/server/service/waiter.go`)
 Manages clients waiting for game state changes via HTTP long-polling. Tracks move counts per client, sends notifications on state changes, enforces 30-second timeout. Non-blocking notification pattern handles slow clients gracefully. Coordinates with service layer for game updates and deletion events.
 
-#### Authentication Module (`internal/server/service/user.go`, `internal/server/http/auth.go`)
+#### Authentication Module (`internal/server/service/user.go`, `jwt.go`, `internal/server/http/auth.go`)
 - **Password Hashing**: Argon2id (`lixenwraith/auth`), at most four concurrent
   derivations; unknown accounts verify against a dummy hash for equal timing
-- **JWT Management**: one scoped `auth.JWT` manager (HS256, issuer
+- **JWT Management**: one signer of chess's own on `golang-jwt` (HS256, issuer
   `chess-server`, audience `chess-api`, 7-day lifetime, zero leeway); the key
   comes from `-jwt-secret-file`, a fixed dev key, or a per-process random key
 - **Bearer Parsing**: `auth.ParseBearerToken` (RFC 6750 syntax)

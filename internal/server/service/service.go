@@ -14,8 +14,6 @@ import (
 	"github.com/lixenwraith/chess/internal/server/game"
 	"github.com/lixenwraith/chess/internal/server/metrics"
 	"github.com/lixenwraith/chess/internal/server/storage"
-
-	"github.com/lixenwraith/auth"
 )
 
 const (
@@ -38,7 +36,7 @@ type Service struct {
 	loading      map[string]*gameLoad // stored games being read back into games
 	mu           sync.RWMutex
 	store        *storage.Store
-	jwt          *auth.JWT
+	jwt          *jwtSigner
 	kdf          chan struct{} // Argon2id concurrency slots
 	waiter       *WaitRegistry
 	finishedTTL  time.Duration
@@ -82,13 +80,7 @@ func (s *Service) Metrics() []slog.Attr {
 // New creates a service with optional storage. jwtSecret signs session tokens
 // and must hold at least 32 bytes of key material.
 func New(store *storage.Store, jwtSecret []byte) (*Service, error) {
-	manager, err := auth.NewJWT(jwtSecret,
-		auth.WithIssuer(JWTIssuer),
-		auth.WithAudience([]string{JWTAudience}),
-		auth.WithTokenLifetime(SessionTTL),
-		// Tokens are minted and verified by this process: no clock skew.
-		auth.WithLeeway(0),
-	)
+	signer, err := newJWTSigner(jwtSecret, JWTIssuer, JWTAudience, SessionTTL)
 	if err != nil {
 		return nil, fmt.Errorf("configure JWT: %w", err)
 	}
@@ -96,7 +88,7 @@ func New(store *storage.Store, jwtSecret []byte) (*Service, error) {
 		games:        make(map[string]*game.Game),
 		loading:      make(map[string]*gameLoad),
 		store:        store,
-		jwt:          manager,
+		jwt:          signer,
 		kdf:          make(chan struct{}, MaxConcurrentKDF),
 		waiter:       NewWaitRegistry(),
 		finishedTTL:  FinishedGameTTL,
