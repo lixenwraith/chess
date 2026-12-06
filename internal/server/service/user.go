@@ -281,13 +281,13 @@ func (s *Service) GetUserByID(ctx context.Context, userID string) (*User, error)
 // token carries only the subject and session ID: JWT payloads are readable by
 // the holder, so profile data such as email stays behind /auth/me.
 func (s *Service) GenerateUserToken(userID, sessionID string) (string, error) {
-	return s.jwt.GenerateToken(userID, map[string]any{"session_id": sessionID})
+	return s.jwt.sign(userID, map[string]any{"session_id": sessionID})
 }
 
 // ValidateToken also requires a live session that belongs to the token's
 // subject, and adds the user's current name to the claims as "username".
 func (s *Service) ValidateToken(ctx context.Context, token string) (string, map[string]any, error) {
-	userID, claims, err := s.jwt.ValidateToken(token)
+	userID, claims, err := s.jwt.verify(token)
 	if err != nil {
 		return "", nil, err
 	}

@@ -56,4 +56,6 @@ What earlier agents learned that neither AGENTS.md nor the other docs state.
   its branch from a file proxy: `git archive --prefix=<module>@<version>/`
   as `@v/<version>.zip` beside `.mod`, `.info` and `list`, then `go mod
   tidy` with `GOPROXY=file://<dir>,...` and `GONOSUMDB=<module>`. The hash
-  is of the tree, so it holds once that tree is tagged.
+  is of the tree, so it holds once that tree is tagged, but only without
+  the directory entries `git archive` writes and the go command's zips
+  lack: `zip -d <zip> $(unzip -Z1 <zip> | grep '/$')` drops them.
