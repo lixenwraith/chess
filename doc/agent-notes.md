@@ -52,6 +52,11 @@ What earlier agents learned that neither AGENTS.md nor the other docs state.
   message is rendered or delivered lands there, as one to hashing lands in
   `lixenwraith/auth`. What chess mails, to whom and how often is
   `service/reset.go`.
+- The logger writes from its own goroutine: an exit after logging goes
+  through main's `fatal`, which drains it, or the record is lost.
+- A UCI stub first in `PATH`, answering `uci` with `uciok` and `isready`
+  with `readyok`, starts the server without Stockfish for a smoke run of
+  everything but computer moves.
 - To write `go.sum` lines for a module version that has no tag yet, serve
   its branch from a file proxy: `git archive --prefix=<module>@<version>/`
   as `@v/<version>.zip` beside `.mod`, `.info` and `list`, then `go mod

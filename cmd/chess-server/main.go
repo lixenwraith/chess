@@ -8,7 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"io"
 	"log/slog"
 	netmail "net/mail"
 	"net/url"
@@ -25,6 +25,10 @@ import (
 	"github.com/lixenwraith/chess/internal/server/storage"
 	"github.com/lixenwraith/chess/internal/server/webserver"
 
+	"github.com/gofiber/fiber/v3"
+	fiberlog "github.com/gofiber/fiber/v3/log"
+	"github.com/lixenwraith/log"
+	"github.com/lixenwraith/log/compat"
 	"github.com/lixenwraith/mail"
 )
 
@@ -39,7 +43,8 @@ var version = "dev"
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "db" {
 		if err := cli.Run(os.Args[2:]); err != nil {
-			log.Fatalf("CLI error: %v", err)
+			fmt.Fprintln(os.Stderr, "CLI error:", err)
+			os.Exit(1)
 		}
 		os.Exit(0)
 	}
@@ -90,56 +95,59 @@ func main() {
 		*jwtFile = os.Getenv("CHESS_JWT_SECRET_FILE")
 	}
 
-	var level slog.Level
-	if err := level.UnmarshalText([]byte(*logLevel)); err != nil {
-		log.Fatalf("Invalid -log-level %q: %v", *logLevel, err)
+	// One logger writes the server's slog records, Fiber's messages and the
+	// request lines to stderr.
+	logger, err := log.NewBuilder().Format("txt").LevelString(*logLevel).Build()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Invalid -log-level:", err)
+		os.Exit(1)
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
-		Level: level,
-		ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
-			if attr.Key == slog.TimeKey {
-				attr.Value = slog.TimeValue(attr.Value.Time().UTC())
-			}
-			return attr
-		},
-	})))
-	// slog.SetDefault bridges the standard logger through the structured
-	// handler. Avoid embedding a second timestamp inside its message.
-	log.SetFlags(0)
+	if err := logger.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, "Failed to start the logger:", err)
+		os.Exit(1)
+	}
+	defer logger.Shutdown(gracefulShutdownTimeout)
+	slog.SetDefault(slog.New(compat.NewSlogHandler(logger)))
+	fiberLog := compat.NewFiberAdapter(logger)
+	fiberlog.SetLogger(compat.FiberLogger[fiberlog.Level, any, fiberlog.CommonLogger]{FiberAdapter: fiberLog})
+	var requestLog io.Writer
+	if *logHTTP {
+		requestLog = fiberLog
+	}
 
 	trustedProxies, err := parseTrustedProxies(*proxies)
 	if err != nil {
-		log.Fatalf("Invalid -trusted-proxies: %v", err)
+		fatal(logger, "invalid -trusted-proxies", "error", err)
 	}
 
 	if *pidLock && *pidPath == "" {
-		log.Fatal("Error: -pid-lock flag requires the -pid flag to be set")
+		fatal(logger, "-pid-lock requires -pid")
 	}
 
 	if *pidPath != "" {
 		cleanup, err := managePIDFile(*pidPath, *pidLock)
 		if err != nil {
-			log.Fatalf("Failed to manage PID file: %v", err)
+			fatal(logger, "failed to manage PID file", "error", err)
 		}
 		defer cleanup()
-		log.Printf("PID file created at: %s (lock: %v)", *pidPath, *pidLock)
+		slog.Info("PID file created", "path", *pidPath, "lock", *pidLock)
 	}
 
 	// The DSN is never logged: it may carry a password when peer or .pgpass
 	// authentication is not used.
 	var store *storage.Store
 	if *dsn != "" {
-		log.Printf("Initializing PostgreSQL storage")
+		slog.Info("initializing PostgreSQL storage")
 		var err error
 		store, err = storage.NewStore(*dsn)
 		if err != nil {
-			log.Fatalf("Failed to initialize storage: %v", err)
+			fatal(logger, "failed to initialize storage", "error", err)
 		}
 		if err := store.InitDB(); err != nil {
-			log.Fatalf("Failed to initialize schema: %v", err)
+			fatal(logger, "failed to initialize schema", "error", err)
 		}
 	} else {
-		log.Printf("Persistent storage disabled (use -dsn or CHESS_DSN to enable)")
+		slog.Info("persistent storage disabled (use -dsn or CHESS_DSN to enable)")
 	}
 
 	// JWT signing key: a key file keeps sessions valid across restarts; without
@@ -149,22 +157,22 @@ func main() {
 	case *jwtFile != "":
 		var err error
 		if jwtSecret, err = loadJWTSecret(*jwtFile); err != nil {
-			log.Fatalf("Failed to load JWT secret: %v", err)
+			fatal(logger, "failed to load JWT secret", "error", err)
 		}
-		log.Printf("JWT secret loaded from file (sessions survive restarts)")
+		slog.Info("JWT secret loaded from file (sessions survive restarts)")
 	case *dev:
 		jwtSecret = []byte("dev-secret-minimum-32-characters-long")
-		log.Printf("Using fixed JWT secret (dev mode)")
+		slog.Info("using fixed JWT secret (dev mode)")
 	default:
 		jwtSecret = make([]byte, 32)
 		rand.Read(jwtSecret)
-		log.Printf("JWT secret generated (sessions valid until restart; use -jwt-secret-file to persist)")
+		slog.Info("JWT secret generated (sessions valid until restart; use -jwt-secret-file to persist)")
 	}
 
 	svc, err := service.New(store, jwtSecret)
 	clear(jwtSecret) // the JWT manager keeps its own copy
 	if err != nil {
-		log.Fatalf("Failed to initialize service: %v", err)
+		fatal(logger, "failed to initialize service", "error", err)
 	}
 	svc.SetFinishedGameTTL(*finishedTTL)
 	svc.SetAnonymousGameTTL(*anonTTL)
@@ -172,17 +180,17 @@ func main() {
 	svc.SetMaxUsers(*maxUsers)
 	integrity, err := service.ParseIntegrityMode(*dbCleanup)
 	if err != nil {
-		log.Fatalf("Invalid -db-cleanup: %v", err)
+		fatal(logger, "invalid -db-cleanup", "error", err)
 	}
 	if integrity != service.IntegrityOff && store == nil {
-		log.Fatalf("-db-cleanup %s requires a database (-dsn)", integrity)
+		fatal(logger, "-db-cleanup requires a database (-dsn)", "mode", integrity)
 	}
 	svc.SetIntegrityMode(integrity)
 
 	if *publicURL != "" {
 		u, err := url.Parse(*publicURL)
 		if err != nil || u.Scheme == "" || u.Host == "" {
-			log.Fatalf("Invalid -public-url %q: must be absolute (https://host/chess/web-client/)", *publicURL)
+			fatal(logger, "invalid -public-url: must be absolute (https://host/chess/web-client/)", "url", *publicURL)
 		}
 		svc.SetSite(u.Hostname())
 	}
@@ -191,18 +199,18 @@ func main() {
 	sender, err := mailSender(*smtpHost, *smtpPort, *smtpUser, *smtpPassFile, *mailDir, *mailFrom)
 	switch {
 	case err != nil:
-		log.Fatalf("Invalid mail configuration: %v", err)
+		fatal(logger, "invalid mail configuration", "error", err)
 	case sender == nil:
-		log.Printf("Password recovery disabled (no -smtp-host or -mail-dir)")
+		slog.Info("password recovery disabled (no -smtp-host or -mail-dir)")
 	case store == nil:
-		log.Fatalf("Password recovery (-smtp-host or -mail-dir) requires a database (-dsn)")
+		fatal(logger, "password recovery (-smtp-host or -mail-dir) requires a database (-dsn)")
 	case *publicURL == "":
-		log.Fatalf("Password recovery requires -public-url, the web client address that reset links open")
+		fatal(logger, "password recovery requires -public-url, the web client address that reset links open")
 	default:
 		if err := svc.SetMailer(sender, *mailFrom, *publicURL); err != nil {
-			log.Fatalf("Invalid -public-url: %v", err)
+			fatal(logger, "invalid -public-url", "error", err)
 		}
-		log.Printf("Password recovery enabled: %s, from %s; links open %s", sender, *mailFrom, *publicURL)
+		slog.Info("password recovery enabled", "transport", sender, "from", *mailFrom, "links", *publicURL)
 	}
 
 	// The server's lifetime: requests and the cleanup job run within it.
@@ -218,7 +226,7 @@ func main() {
 		serverCancel()
 		<-cleanupDone
 		svc.Shutdown(gracefulShutdownTimeout)
-		log.Fatalf("Failed to initialize processor: %v", err)
+		fatal(logger, "failed to initialize processor", "error", err)
 	}
 
 	if *metricsTick > 0 {
@@ -227,7 +235,7 @@ func main() {
 
 	app := http.NewFiberApp(proc, svc, http.Options{
 		DevMode:        *dev,
-		LogRequests:    *logHTTP,
+		RequestLog:     requestLog,
 		TrustedProxies: trustedProxies,
 		ProxyHeader:    *proxyHeader,
 		Version:        version,
@@ -237,30 +245,27 @@ func main() {
 	apiAddr := fmt.Sprintf("%s:%d", *apiHost, *apiPort)
 
 	go func() {
-		log.Printf("Chess API Server %s starting...", version)
-		log.Printf("API Listening on: http://%s", apiAddr)
-		log.Printf("Authentication: Enabled (JWT)")
+		base := "http://" + apiAddr
+		slog.Info("API server starting", "version", version, "url", base)
 		if *dev {
-			log.Printf("Rate Limit: 20 requests/second per IP (DEV MODE)")
+			slog.Info("rate limit: 20 requests/second per IP (dev mode)")
 		} else {
-			log.Printf("Rate Limit: 10 requests/second per IP")
+			slog.Info("rate limit: 10 requests/second per IP")
 		}
 		if len(trustedProxies) > 0 {
-			log.Printf("Client IP: %s from trusted proxies %v", *proxyHeader, trustedProxies)
+			slog.Info("client IP from trusted proxies", "header", *proxyHeader, "proxies", trustedProxies)
 		} else {
-			log.Printf("Client IP: TCP peer (behind a reverse proxy, set -trusted-proxies or all clients share one rate limit)")
+			slog.Info("client IP: TCP peer (behind a reverse proxy, set -trusted-proxies or all clients share one rate limit)")
 		}
 		if store != nil {
-			log.Printf("Storage: Enabled (PostgreSQL)")
+			slog.Info("storage enabled (PostgreSQL)")
 		} else {
-			log.Printf("Storage: Disabled (auth features unavailable)")
+			slog.Info("storage disabled (auth features unavailable)")
 		}
-		log.Printf("API Endpoints: http://%s/api/games", apiAddr)
-		log.Printf("Auth Endpoints: http://%s/api/auth/[register|login|me]", apiAddr)
-		log.Printf("Health: http://%s/health", apiAddr)
+		slog.Info("API endpoints", "games", base+"/api/games", "auth", base+"/api/auth/[register|login|me]", "health", base+"/health")
 
-		if err := app.Listen(apiAddr); err != nil {
-			log.Printf("API server listen error: %v", err)
+		if err := app.Listen(apiAddr, fiber.ListenConfig{DisableStartupMessage: true}); err != nil {
+			slog.Error("API server listen failed", "error", err)
 		}
 	}()
 
@@ -272,12 +277,9 @@ func main() {
 		}
 
 		go func() {
-			log.Printf("Web UI Server starting...")
-			log.Printf("Web UI Listening on: http://%s", webAddr)
-			log.Printf("Web UI API target: %s", apiURL)
-
-			if err := webserver.Start(*webHost, *webPort, apiURL, *logHTTP); err != nil {
-				log.Printf("Web UI server error: %v", err)
+			slog.Info("web UI server starting", "url", "http://"+webAddr, "api", apiURL)
+			if err := webserver.Start(*webHost, *webPort, apiURL, requestLog); err != nil {
+				slog.Error("web UI server failed", "error", err)
 			}
 		}()
 	}
@@ -286,7 +288,7 @@ func main() {
 	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
 	<-quit
 
-	log.Println("Shutting down servers...")
+	slog.Info("shutting down servers")
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), gracefulShutdownTimeout)
 	defer shutdownCancel()
@@ -295,24 +297,32 @@ func main() {
 	// requests doing work. Cancelling the server context then stops what
 	// outlived the drain, and the cleanup job, before storage closes.
 	if err = svc.EndWaits(gracefulShutdownTimeout); err != nil {
-		log.Printf("Long-poll shutdown error: %v", err)
+		slog.Error("long-poll shutdown failed", "error", err)
 	}
 	if err = app.ShutdownWithContext(shutdownCtx); err != nil {
-		log.Printf("Server forced to shutdown: %v", err)
+		slog.Error("server forced to shut down", "error", err)
 	}
 	serverCancel()
 	<-cleanupDone
 
 	// Close processor before the service so engine callbacks have settled.
 	if err = proc.Close(); err != nil {
-		log.Printf("Processor close error: %v", err)
+		slog.Error("processor close failed", "error", err)
 	}
 
 	if err = svc.Shutdown(gracefulShutdownTimeout); err != nil {
-		log.Printf("Service shutdown error: %v", err)
+		slog.Error("service shutdown failed", "error", err)
 	}
 
-	log.Println("Servers exited")
+	slog.Info("servers exited")
+}
+
+// fatal logs msg and exits once the logger has written it, which it does from
+// its own goroutine; like log.Fatal, it skips deferred calls.
+func fatal(logger *log.Logger, msg string, args ...any) {
+	slog.Error(msg, args...)
+	_ = logger.Shutdown(gracefulShutdownTimeout)
+	os.Exit(1)
 }
 
 // mailSender is the transport the mail flags name: an SMTP relay, a directory

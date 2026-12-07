@@ -97,6 +97,9 @@ start the server.
   password-reset link, and rations it by address (`service/reset.go`)
 - **Metrics** (`internal/server/metrics`): one `msg=metrics` log line every
   `-metrics-interval` ([Metrics](#metrics))
+- **Logging** (`github.com/lixenwraith/log`): one logger writes the server's
+  `log/slog` records, Fiber's messages and the request lines to stderr as
+  `key=value` text
 - **Web server** (`internal/server/webserver`): serves the embedded web client
   (`-serve`)
 - **Core** (`internal/server/core`): Shared types, API models, error constants
