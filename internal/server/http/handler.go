@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -42,8 +43,9 @@ func NewHTTPHandler(proc *processor.Processor, svc *service.Service, version str
 }
 
 type Options struct {
-	DevMode     bool
-	LogRequests bool
+	DevMode bool
+	// RequestLog takes a line for each request; nil logs none.
+	RequestLog io.Writer
 	// TrustedProxies lists reverse-proxy IPs or CIDRs whose ProxyHeader value
 	// is the client address. Empty means the TCP peer is the client.
 	TrustedProxies []string
@@ -104,11 +106,10 @@ func NewFiberApp(proc *processor.Processor, svc *service.Service, opts Options) 
 
 	// Global middleware (order matters)
 	app.Use(recover.New())
-	if opts.LogRequests {
+	if opts.RequestLog != nil {
 		app.Use(logger.New(logger.Config{
-			Format:     "${time} HTTP ${status} ${method} ${path} ${latency}\n",
-			TimeFormat: time.RFC3339,
-			TimeZone:   "UTC",
+			Format: "HTTP ${status} ${method} ${path} ${latency}\n",
+			Stream: opts.RequestLog,
 		}))
 	}
 	// ETag and Content-Disposition are not CORS-safelisted: a browser client

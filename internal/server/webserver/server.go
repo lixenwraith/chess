@@ -4,6 +4,7 @@ import (
 	"embed"
 	"fmt"
 	"html"
+	"io"
 	"io/fs"
 	"path"
 	"strings"
@@ -17,19 +18,19 @@ import (
 //go:embed chess-client-web
 var webFS embed.FS
 
-// Start serves the embedded web client at host:port, its board using the API at apiURL.
-func Start(host string, port int, apiURL string, logRequests bool) error {
+// Start serves the embedded web client at host:port, its board using the API
+// at apiURL; requestLog, when not nil, takes a line for each request.
+func Start(host string, port int, apiURL string, requestLog io.Writer) error {
 	app := fiber.New(fiber.Config{
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  30 * time.Second,
 	})
 
-	if logRequests {
+	if requestLog != nil {
 		app.Use(logger.New(logger.Config{
-			Format:     "${time} WEB ${status} ${method} ${path} ${latency}\n",
-			TimeFormat: time.RFC3339,
-			TimeZone:   "UTC",
+			Format: "WEB ${status} ${method} ${path} ${latency}\n",
+			Stream: requestLog,
 		}))
 	}
 	app.Use(cors.New())
@@ -81,7 +82,7 @@ func Start(host string, port int, apiURL string, logRequests bool) error {
 	})
 
 	addr := fmt.Sprintf("%s:%d", host, port)
-	return app.Listen(addr)
+	return app.Listen(addr, fiber.ListenConfig{DisableStartupMessage: true})
 }
 
 // boardScript is how index.html loads the board; indexHTML adds the API base.
