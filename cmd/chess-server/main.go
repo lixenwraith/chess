@@ -97,7 +97,7 @@ func main() {
 
 	// One logger writes the server's slog records, Fiber's messages and the
 	// request lines to stderr.
-	logger, err := log.NewBuilder().Format("txt").LevelString(*logLevel).Build()
+	logger, err := log.NewBuilder().Format("txt").TimestampUTC(true).LevelString(*logLevel).Build()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Invalid -log-level:", err)
 		os.Exit(1)
