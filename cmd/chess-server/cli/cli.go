@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lixenwraith/auth"
+	"github.com/lixenwraith/auth/token"
 	"golang.org/x/term"
 )
 
@@ -680,18 +681,15 @@ func runUserResetLink(args []string) error {
 	if err != nil {
 		return err
 	}
-	token, hash, err := service.NewResetToken()
-	if err != nil {
-		return err
-	}
+	reset, sum := token.New()
 	now := time.Now().UTC()
 	if err := store.CreatePasswordReset(ctx, storage.PasswordResetRecord{
-		UserID: targetID, TokenHash: hash, CreatedAt: now, ExpiresAt: now.Add(service.PasswordResetTTL),
+		UserID: targetID, TokenHash: sum[:], CreatedAt: now, ExpiresAt: now.Add(service.PasswordResetTTL),
 	}); err != nil {
 		return fmt.Errorf("failed to create reset: %w", err)
 	}
 	fmt.Printf("Reset link for %s, valid until %s (one use):\n%s\n",
-		abbreviateID(targetID), now.Add(service.PasswordResetTTL).Format(time.RFC3339), service.ResetLink(base, token))
+		abbreviateID(targetID), now.Add(service.PasswordResetTTL).Format(time.RFC3339), service.ResetLink(base, reset))
 	return nil
 }
 

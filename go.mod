@@ -8,7 +8,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/lixenwraith/auth v0.6.0
+	github.com/lixenwraith/auth v0.7.0
 	github.com/lixenwraith/log v0.4.1
 	github.com/lixenwraith/mail v0.2.0
 	golang.org/x/term v0.48.0

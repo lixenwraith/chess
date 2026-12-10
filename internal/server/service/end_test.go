@@ -11,6 +11,7 @@ import (
 	"github.com/lixenwraith/chess/internal/server/core"
 
 	"github.com/google/uuid"
+	"github.com/lixenwraith/auth/token"
 )
 
 // newHumanGame creates a human-vs-human game at the standard start.
@@ -365,8 +366,11 @@ func TestDegradedStorageResyncsFromMemory(t *testing.T) {
 func TestSeatHoldsASideForAGuestAndAJoinClaimsOneForAUser(t *testing.T) {
 	svc := newPersistentTestService(t)
 	ctx := t.Context()
-	_, seatA, _ := NewSeat()
-	_, seatB, _ := NewSeat()
+	seat := func() []byte {
+		_, sum := token.New()
+		return sum[:]
+	}
+	seatA, seatB := seat(), seat()
 	guestA, guestB := core.Actor{Seat: seatA}, core.Actor{Seat: seatB}
 
 	gameID := newHumanGame(t, svc)
@@ -376,14 +380,13 @@ func TestSeatHoldsASideForAGuestAndAJoinClaimsOneForAUser(t *testing.T) {
 	if side, taken, err := svc.JoinGame(gameID, core.ColorWhite, core.Actor{}, seatA); err != nil || side != core.ColorWhite || !taken {
 		t.Fatalf("guest joins white: %v %v %v", side, taken, err)
 	}
-	_, other, _ := NewSeat()
-	if side, taken, err := svc.JoinGame(gameID, 0, guestA, other); err != nil || side != core.ColorWhite || taken {
+	if side, taken, err := svc.JoinGame(gameID, 0, guestA, seat()); err != nil || side != core.ColorWhite || taken {
 		t.Fatalf("the guest who holds white joins again: %v %v %v", side, taken, err)
 	}
 	if side, taken, err := svc.JoinGame(gameID, 0, core.Actor{}, seatB); err != nil || side != core.ColorBlack || !taken {
 		t.Fatalf("second guest joins: %v %v %v", side, taken, err)
 	}
-	if _, _, err := svc.JoinGame(gameID, 0, core.Actor{}, other); !errors.Is(err, ErrSideTaken) {
+	if _, _, err := svc.JoinGame(gameID, 0, core.Actor{}, seat()); !errors.Is(err, ErrSideTaken) {
 		t.Fatalf("third guest: %v, want ErrSideTaken", err)
 	}
 

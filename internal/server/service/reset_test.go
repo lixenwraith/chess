@@ -13,6 +13,7 @@ import (
 
 	"github.com/lixenwraith/chess/internal/server/storage"
 
+	"github.com/lixenwraith/auth/token"
 	"github.com/lixenwraith/mail"
 )
 
@@ -65,27 +66,27 @@ func TestPasswordResetFlow(t *testing.T) {
 	if err := svc.RequestPasswordReset("alice"); err != nil {
 		t.Fatal(err)
 	}
-	token := resetToken(t, waitForMail(t, dir, 2)[1], "alice@example.test")
-	if token == first {
+	second := resetToken(t, waitForMail(t, dir, 2)[1], "alice@example.test")
+	if second == first {
 		t.Fatal("second request reused the token")
 	}
 	if _, _, err := svc.ResetPassword(t.Context(), first, "Password2"); !errors.Is(err, ErrResetInvalid) {
 		t.Errorf("replaced token: %v", err)
 	}
-	for _, bad := range []string{"", "x", strings.Repeat("A", 43), token + "A"} {
+	for _, bad := range []string{"", "x", strings.Repeat("A", 43), second + "A"} {
 		if _, _, err := svc.ResetPassword(t.Context(), bad, "Password2"); !errors.Is(err, ErrResetInvalid) {
 			t.Errorf("token %q: %v", bad, err)
 		}
 	}
 
-	reset, newSession, err := svc.ResetPassword(t.Context(), token, "Password2")
+	reset, newSession, err := svc.ResetPassword(t.Context(), second, "Password2")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if reset.UserID != user.UserID || reset.Username != "alice" || newSession == "" || newSession == sessionID {
 		t.Fatalf("reset returned %+v, session %q", reset, newSession)
 	}
-	if _, _, err := svc.ResetPassword(t.Context(), token, "Password3"); !errors.Is(err, ErrResetInvalid) {
+	if _, _, err := svc.ResetPassword(t.Context(), second, "Password3"); !errors.Is(err, ErrResetInvalid) {
 		t.Errorf("token reused: %v", err)
 	}
 	// The old session is gone, the new one and the new password work.
@@ -103,13 +104,10 @@ func TestPasswordResetFlow(t *testing.T) {
 	}
 
 	// An expired link is refused and the cleanup removes it.
-	expired, hash, err := NewResetToken()
-	if err != nil {
-		t.Fatal(err)
-	}
+	expired, sum := token.New()
 	past := time.Now().UTC().Add(-time.Minute)
 	if err := svc.store.CreatePasswordReset(t.Context(), storage.PasswordResetRecord{
-		UserID: user.UserID, TokenHash: hash, CreatedAt: past.Add(-time.Hour), ExpiresAt: past,
+		UserID: user.UserID, TokenHash: sum[:], CreatedAt: past.Add(-time.Hour), ExpiresAt: past,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +116,25 @@ func TestPasswordResetFlow(t *testing.T) {
 	}
 	if deleted, err := svc.store.DeleteExpiredPasswordResets(t.Context()); err != nil || deleted != 1 {
 		t.Errorf("expired resets deleted = %d, %v", deleted, err)
+	}
+}
+
+// TestAResetOfAnotherShapeIsRefusedUnaskedOfTheStore: a reset of the shape a
+// link carries is asked of the store, here closed and unable to answer; one
+// of any other shape is refused as invalid without the question.
+func TestAResetOfAnotherShapeIsRefusedUnaskedOfTheStore(t *testing.T) {
+	svc := newPersistentTestService(t)
+	if err := svc.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	unknown, _ := token.New()
+	if _, _, err := svc.ResetPassword(t.Context(), unknown, "Password2"); !errors.Is(err, ErrStorageUnavailable) {
+		t.Fatalf("a reset of a link's shape, the store closed: %v", err)
+	}
+	for _, shown := range []string{"", "x", unknown + "A", unknown[:token.Len-1] + "B"} {
+		if _, _, err := svc.ResetPassword(t.Context(), shown, "Password2"); !errors.Is(err, ErrResetInvalid) {
+			t.Errorf("reset %q: %v", shown, err)
+		}
 	}
 }
 

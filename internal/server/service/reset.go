@@ -2,10 +2,8 @@ package service
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,13 +15,13 @@ import (
 	"github.com/lixenwraith/chess/internal/server/storage"
 
 	"github.com/google/uuid"
+	"github.com/lixenwraith/auth/token"
 	"github.com/lixenwraith/mail"
 )
 
 const (
 	// PasswordResetTTL is how long a reset link works.
 	PasswordResetTTL   = time.Hour
-	resetTokenBytes    = 32
 	resetQueueCapacity = 64
 	mailSendTimeout    = 20 * time.Second
 )
@@ -118,32 +116,12 @@ func (s *Service) MailHealth() string {
 	return "ok"
 }
 
-// NewResetToken returns a fresh reset token and the hash stored for it.
-func NewResetToken() (token string, hash []byte, err error) {
-	raw := make([]byte, resetTokenBytes)
-	if _, err := rand.Read(raw); err != nil {
-		return "", nil, err
-	}
-	token = base64.RawURLEncoding.EncodeToString(raw)
-	return token, hashResetToken(token), nil
-}
-
-func hashResetToken(token string) []byte {
-	sum := sha256.Sum256([]byte(token))
-	return sum[:]
-}
-
-// NewSeat returns a guest's seat secret and the hash a game keeps for it,
-// made as a reset token is; SeatHash is the hash of a secret presented later.
-func NewSeat() (secret string, hash []byte, err error) { return NewResetToken() }
-
-func SeatHash(secret string) []byte { return hashResetToken(secret) }
-
-// ResetLink is the web client URL that opens the password form for token.
-func ResetLink(publicURL *url.URL, token string) string {
+// ResetLink is the web client URL that opens the password form for a reset
+// token (token.New), whose hash alone the store keeps.
+func ResetLink(publicURL *url.URL, reset string) string {
 	u := *publicURL
 	q := u.Query()
-	q.Set("reset", token)
+	q.Set("reset", reset)
 	u.RawQuery = q.Encode()
 	u.Fragment = ""
 	return u.String()
@@ -233,13 +211,11 @@ func (s *Service) sendPasswordReset(m *mailer, identifier string) {
 		}
 	}
 
-	token, hash, err := NewResetToken()
-	if err == nil {
-		err = s.store.CreatePasswordReset(persist, storage.PasswordResetRecord{
-			UserID: record.UserID, TokenHash: hash, CreatedAt: now, ExpiresAt: now.Add(PasswordResetTTL),
-		})
-	}
-	if err != nil {
+	reset, sum := token.New()
+	hash := sum[:]
+	if err := s.store.CreatePasswordReset(persist, storage.PasswordResetRecord{
+		UserID: record.UserID, TokenHash: hash, CreatedAt: now, ExpiresAt: now.Add(PasswordResetTTL),
+	}); err != nil {
 		slog.Error("password reset not stored", "user_id", record.UserID, "error", err)
 		unsent()
 		return
@@ -262,7 +238,7 @@ If it was you, open this link within the next hour:
 If you did not ask for this, ignore this message: the password stays as it
 is, and nobody can use the link without this email. No more than two of
 these messages are sent to an address in a day.
-`, m.publicURL.Host, ResetLink(m.publicURL, token)),
+`, m.publicURL.Host, ResetLink(m.publicURL, reset)),
 	})
 	if err != nil {
 		slog.Error("password reset email failed", "user_id", record.UserID, "error", err)
@@ -279,15 +255,16 @@ these messages are sent to an address in a day.
 // ResetPassword sets a new password for the account whose pending reset
 // token this is, ends its other sessions, and signs the user in. The token
 // works once and only until its expiry.
-func (s *Service) ResetPassword(ctx context.Context, token, password string) (*User, string, error) {
+func (s *Service) ResetPassword(ctx context.Context, reset, password string) (*User, string, error) {
 	if s.store == nil {
 		return nil, "", ErrStorageDisabled
 	}
-	if raw, err := base64.RawURLEncoding.DecodeString(token); err != nil || len(raw) != resetTokenBytes {
+	sum, ok := token.Hash(reset)
+	if !ok {
 		return nil, "", ErrResetInvalid
 	}
 	now := time.Now().UTC()
-	userID, err := s.store.ConsumePasswordReset(ctx, hashResetToken(token), now)
+	userID, err := s.store.ConsumePasswordReset(ctx, sum[:], now)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, "", ErrResetInvalid

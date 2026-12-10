@@ -17,6 +17,8 @@ import (
 	"github.com/lixenwraith/chess/internal/server/engine"
 	"github.com/lixenwraith/chess/internal/server/game"
 	"github.com/lixenwraith/chess/internal/server/service"
+
+	"github.com/lixenwraith/auth/token"
 )
 
 const (
@@ -199,16 +201,14 @@ func (p *Processor) handleCreateGame(cmd Command) ProcessorResponse {
 	case side == 0 && cmd.Actor.UserID != "" && args.Black.Type == core.PlayerHuman:
 		side = core.ColorBlack
 	}
-	token := ""
+	secret := ""
 	switch taken := sides[side]; {
 	case taken == nil:
 	case cmd.Actor.UserID != "":
 		taken.ID, taken.ClaimedBy, taken.Name = cmd.Actor.UserID, cmd.Actor.UserID, cmd.Actor.Name
 	default:
-		if token, taken.Seat, err = service.NewSeat(); err != nil {
-			return p.errorResponse("failed to create game", core.ErrInternalError)
-		}
-		taken.Seated = true
+		issued, sum := token.New()
+		secret, taken.Seat, taken.Seated = issued, sum[:], true
 	}
 
 	if err = p.svc.CreateGame(gameID, whitePlayer, blackPlayer, start.FEN(),
@@ -222,7 +222,7 @@ func (p *Processor) handleCreateGame(cmd Command) ProcessorResponse {
 	}
 	response := p.buildGameResponse(gameID, g)
 	if side != 0 {
-		response.Side, response.Seat = side.String(), token
+		response.Side, response.Seat = side.String(), secret
 	}
 	return ProcessorResponse{Success: true, Data: response}
 }
@@ -234,12 +234,10 @@ func (p *Processor) handleJoin(cmd Command) ProcessorResponse {
 	if !ok {
 		return p.errorResponse("invalid arguments", core.ErrInvalidRequest)
 	}
-	token, seat := "", []byte(nil)
+	secret, seat := "", []byte(nil)
 	if cmd.Actor.UserID == "" {
-		var err error
-		if token, seat, err = service.NewSeat(); err != nil {
-			return p.errorResponse("failed to join game", core.ErrInternalError)
-		}
+		issued, sum := token.New()
+		secret, seat = issued, sum[:]
 	}
 	side, taken, err := p.svc.JoinGame(cmd.GameID, core.ParseColor(args.Color), cmd.Actor, seat)
 	if err != nil {
@@ -252,7 +250,7 @@ func (p *Processor) handleJoin(cmd Command) ProcessorResponse {
 	response := p.buildGameResponse(cmd.GameID, g)
 	response.Side = side.String()
 	if taken {
-		response.Seat = token
+		response.Seat = secret
 	}
 	return ProcessorResponse{Success: true, Data: response}
 }

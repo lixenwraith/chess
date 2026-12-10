@@ -64,3 +64,6 @@ What earlier agents learned that neither AGENTS.md nor the other docs state.
   is of the tree, so it holds once that tree is tagged, but only without
   the directory entries `git archive` writes and the go command's zips
   lack: `zip -d <zip> $(unzip -Z1 <zip> | grep '/$')` drops them.
+- A seat secret and a reset token are `token.New`'s 43 characters, and
+  `token.Hash` refuses any other shape: a test's seat or reset comes from
+  `token.New()`, never from a made-up string, which names nobody.

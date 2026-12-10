@@ -13,6 +13,8 @@ import (
 	"github.com/lixenwraith/chess/internal/server/core"
 	"github.com/lixenwraith/chess/internal/server/game"
 	"github.com/lixenwraith/chess/internal/server/service"
+
+	"github.com/lixenwraith/auth/token"
 )
 
 func TestPlay(t *testing.T) {
@@ -103,7 +105,8 @@ func TestSideOfACreateOrJoinIsHeldByItsTaker(t *testing.T) {
 	if code != "" || created.Side != "b" || created.Seat == "" || !created.Players.Black.Seated || created.Players.White.Seated {
 		t.Fatalf("guest creates as black: %+v %s", created, code)
 	}
-	guest := core.Actor{Seat: service.SeatHash(created.Seat)}
+	held, _ := token.Hash(created.Seat)
+	guest := core.Actor{Seat: held[:]}
 	if shown, _ := run(NewGetGameCommand(created.GameID), guest); shown.Seat != "" || shown.Side != "" {
 		t.Errorf("the seat is shown again: %+v", shown)
 	}

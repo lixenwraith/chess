@@ -468,7 +468,9 @@ See [`deploy/postgresql`](../deploy/postgresql) for provisioning,
 
 ### Data Protection
 - Passwords never stored in plaintext
-- A guest's seat secret is shown once and stored as its SHA-256, compared in constant time
+- A guest's seat secret and a reset link's token are `lixenwraith/auth`'s opaque tokens
+  (`token.New`): shown once, stored as their SHA-256, compared in constant time, and one
+  of another shape is refused unhashed (`token.Hash`)
 - JWT key from a 0600 key file, or rotated on restart (fixed in dev mode)
 - Database access by Unix-socket peer authentication; no stored DB password
 - User IDs use UUIDs with collision detection

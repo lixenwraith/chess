@@ -33,8 +33,8 @@ github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXl
 github.com/klauspost/compress v1.20.5/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/leodido/go-urn v1.5.0 h1:pLqT2kq1zpHW/1D18QMjMpdtX7cekxqtJJjg5ANyWw0=
 github.com/leodido/go-urn v1.5.0/go.mod h1:9BORnCDhdPBJNDEX+w1bJisa8yOKYi116VeO96s4ifE=
-github.com/lixenwraith/auth v0.6.0 h1:ds6Aw+Ir2mJgJbLE9du2cdXOzTkdH/10/dk1IvhVNwQ=
-github.com/lixenwraith/auth v0.6.0/go.mod h1:LwbKZR4Ua2YhXVdmrsthjEfj4ZRBOTHc2vlXzZxOtck=
+github.com/lixenwraith/auth v0.7.0 h1:2IGLFzU7Z2HOnTJ5obRaKq1cPfxDcAtpRFb0pnIX0Cg=
+github.com/lixenwraith/auth v0.7.0/go.mod h1:LwbKZR4Ua2YhXVdmrsthjEfj4ZRBOTHc2vlXzZxOtck=
 github.com/lixenwraith/log v0.4.1 h1:JYbsUFGXVgGtki7h/APVK8uZI8KzYQ7vy6daIMJ8VHY=
 github.com/lixenwraith/log v0.4.1/go.mod h1:EE8i5nSAW2yZBTytKuhdgehmgzrby6kW1k5DyH1SvBg=
 github.com/lixenwraith/mail v0.2.0 h1:2XldHJ2PavB0rTt4NllbRfyrodOYoSM2odmDiWhKiCU=

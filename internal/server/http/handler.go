@@ -21,6 +21,7 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/limiter"
 	"github.com/gofiber/fiber/v3/middleware/logger"
 	"github.com/gofiber/fiber/v3/middleware/recover"
+	"github.com/lixenwraith/auth/token"
 )
 
 const (
@@ -540,13 +541,14 @@ func (h *HTTPHandler) Join(c fiber.Ctx) error {
 }
 
 // actor is who the request acts as: the signed-in user, when it carries a
-// token, and the guest whose seat secret it presents.
+// token, and the guest whose seat secret it presents. A secret of another
+// shape than a seat's is nobody's, and is not hashed to find that out.
 func actor(c fiber.Ctx) core.Actor {
 	var a core.Actor
 	a.UserID, _ = c.Locals("userID").(string)
 	a.Name, _ = c.Locals("username").(string)
-	if secret := c.Get(seatHeader); secret != "" {
-		a.Seat = service.SeatHash(secret)
+	if sum, ok := token.Hash(c.Get(seatHeader)); ok {
+		a.Seat = sum[:]
 	}
 	return a
 }
