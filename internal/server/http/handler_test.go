@@ -17,6 +17,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/lixenwraith/auth/token"
 )
 
 func TestClientIPTrustsProxyHeaderOnlyFromTrustedPeers(t *testing.T) {
@@ -74,6 +75,26 @@ func TestRouteParamsOutliveTheirRequest(t *testing.T) {
 	}
 	if kept != id {
 		t.Errorf("kept game ID = %q, want %q", kept, id)
+	}
+}
+
+// TestASeatSecretOfAnotherShapeNamesNobody: a request acts as the guest whose
+// seat secret it presents, and a header of another shape than a seat's names
+// no guest and is not hashed to find that out.
+func TestASeatSecretOfAnotherShapeNamesNobody(t *testing.T) {
+	secret, sum := token.New()
+	app := fiber.New()
+	app.Get("/", func(c fiber.Ctx) error { return c.Send(actor(c).Seat) })
+	for header, seat := range map[string]string{secret: string(sum[:]), "": "", "x": "", secret + "A": "", secret[:token.Len-1] + "B": ""} {
+		req := httptest.NewRequest("GET", "/", nil)
+		req.Header.Set(seatHeader, header)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := io.ReadAll(resp.Body); string(got) != seat {
+			t.Errorf("%q acts as the guest of seat %x, want %x", header, got, seat)
+		}
 	}
 }
 
