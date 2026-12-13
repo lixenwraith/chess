@@ -10,7 +10,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/lixenwraith/auth v0.7.2
 	github.com/lixenwraith/log v0.4.2
-	github.com/lixenwraith/mail v0.2.0
+	github.com/lixenwraith/mail v0.2.1
 	golang.org/x/term v0.49.0
 )
 
