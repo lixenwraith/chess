@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"fmt"
 	"io"
 	nethttp "net/http"
 	"net/http/httptest"
@@ -55,6 +56,36 @@ func TestClientIPTrustsProxyHeaderOnlyFromTrustedPeers(t *testing.T) {
 	}
 	if body, _ := io.ReadAll(response.Body); string(body) != "0.0.0.0" {
 		t.Errorf("missing proxy header: client IP = %q, want peer address", body)
+	}
+}
+
+// TestAnIPv6HostHasOneBudget: a host moving within its /64, as privacy
+// addresses do by themselves, spends one login budget; another /64 and an IPv4
+// client have their own.
+func TestAnIPv6HostHasOneBudget(t *testing.T) {
+	svc, err := service.New(nil, []byte("test-secret-test-secret-test-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := NewFiberApp(nil, svc, Options{TrustedProxies: []string{"0.0.0.0"}, ProxyHeader: "X-Real-IP"})
+	login := func(client string) int {
+		request := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader("{}"))
+		request.Header.Set("X-Real-IP", client)
+		response, err := app.Test(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.StatusCode
+	}
+	for i := range 11 {
+		if got := login(fmt.Sprintf("2001:db8:0:1::%x", i+1)); (got == fiber.StatusTooManyRequests) != (i == 10) {
+			t.Fatalf("attempt %d from one /64: status %d", i+1, got)
+		}
+	}
+	for _, client := range []string{"2001:db8:0:2::1", "192.0.2.1"} {
+		if got := login(client); got == fiber.StatusTooManyRequests {
+			t.Errorf("%s spent another client's budget", client)
+		}
 	}
 }
 

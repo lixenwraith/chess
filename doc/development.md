@@ -266,7 +266,7 @@ CHESS_E2E_MAIL_DIR=/tmp/chess-mail make test-e2e                 # terminal 2
 - General endpoints: 10 req/s (20 in dev mode)
 - User registration: 5 req/min
 - User login: 10 req/min
-- Rate limit key: `-proxy-header` (default `X-Real-IP`) from `-trusted-proxies`, otherwise the TCP peer
+- Rate limit key: `-proxy-header` (default `X-Real-IP`) from `-trusted-proxies`, otherwise the TCP peer; an IPv6 address counts by its /64
 
 ### PID Management
 - Singleton enforcement requires same PID file path

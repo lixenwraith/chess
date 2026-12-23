@@ -854,7 +854,7 @@ Error codes:
 
 Exceeding limit returns 429 status. Behind a reverse proxy the client IP is the
 proxy's `X-Real-IP` header, trusted only from addresses listed in
-`-trusted-proxies`.
+`-trusted-proxies`. IPv6 clients of one /64 share its limits.
 
 Password hashing is bounded to four concurrent operations. When all are busy
 for five seconds, registration, login and account deletion return 503 with
