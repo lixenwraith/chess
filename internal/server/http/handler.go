@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/limiter"
 	"github.com/gofiber/fiber/v3/middleware/logger"
 	"github.com/gofiber/fiber/v3/middleware/recover"
+	"github.com/lixenwraith/auth/limit"
 	"github.com/lixenwraith/auth/token"
 )
 
@@ -62,7 +64,7 @@ type Options struct {
 	Context context.Context
 }
 
-// appConfig returns the Fiber configuration. c.IP(), the limiters' key, only
+// appConfig returns the Fiber configuration. c.IP(), whom perClient counts, only
 // honors ProxyHeader on connections from a trusted proxy, so a client that
 // reaches the API directly cannot choose its key; with IP validation, a
 // missing or malformed header yields the TCP peer.
@@ -129,54 +131,14 @@ func NewFiberApp(proc *processor.Processor, svc *service.Service, opts Options) 
 
 	auth := api.Group("/auth")
 
-	auth.Post("/register", limiter.New(limiter.Config{
-		Max:        5,
-		Expiration: 1 * time.Minute,
-		LimitReached: func(c fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(core.ErrorResponse{
-				Error:   "rate limit exceeded",
-				Code:    core.ErrRateLimitExceeded,
-				Details: "5 registrations per minute allowed",
-			})
-		},
-	}), h.RegisterHandler)
+	auth.Post("/register", perClient(5, time.Minute, "5 registrations per minute allowed"), h.RegisterHandler)
 
-	auth.Post("/login", limiter.New(limiter.Config{
-		Max:        10,
-		Expiration: 1 * time.Minute,
-		LimitReached: func(c fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(core.ErrorResponse{
-				Error:   "rate limit exceeded",
-				Code:    core.ErrRateLimitExceeded,
-				Details: "10 login attempts per minute allowed",
-			})
-		},
-	}), h.LoginHandler)
+	auth.Post("/login", perClient(10, time.Minute, "10 login attempts per minute allowed"), h.LoginHandler)
 
 	// Password recovery: 3 requests a minute per IP, each of which may send
 	// an email; the reset itself is limited like login.
-	auth.Post("/recover", limiter.New(limiter.Config{
-		Max:        3,
-		Expiration: 1 * time.Minute,
-		LimitReached: func(c fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(core.ErrorResponse{
-				Error:   "rate limit exceeded",
-				Code:    core.ErrRateLimitExceeded,
-				Details: "3 recovery requests per minute allowed",
-			})
-		},
-	}), h.RecoverHandler)
-	auth.Post("/reset", limiter.New(limiter.Config{
-		Max:        10,
-		Expiration: 1 * time.Minute,
-		LimitReached: func(c fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(core.ErrorResponse{
-				Error:   "rate limit exceeded",
-				Code:    core.ErrRateLimitExceeded,
-				Details: "10 password resets per minute allowed",
-			})
-		},
-	}), h.ResetPasswordHandler)
+	auth.Post("/recover", perClient(3, time.Minute, "3 recovery requests per minute allowed"), h.RecoverHandler)
+	auth.Post("/reset", perClient(10, time.Minute, "10 password resets per minute allowed"), h.ResetPasswordHandler)
 
 	validateToken := svc.ValidateToken
 
@@ -186,33 +148,13 @@ func NewFiberApp(proc *processor.Processor, svc *service.Service, opts Options) 
 
 	// It takes a password, so it is limited like login; authentication runs
 	// first, so only a signed-in caller reaches the password check.
-	auth.Delete("/me", AuthRequired(validateToken), limiter.New(limiter.Config{
-		Max:        5,
-		Expiration: 1 * time.Minute,
-		LimitReached: func(c fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(core.ErrorResponse{
-				Error:   "rate limit exceeded",
-				Code:    core.ErrRateLimitExceeded,
-				Details: "5 account deletion attempts per minute allowed",
-			})
-		},
-	}), h.DeleteAccountHandler)
+	auth.Delete("/me", AuthRequired(validateToken), perClient(5, time.Minute, "5 account deletion attempts per minute allowed"), h.DeleteAccountHandler)
 
 	maxReq := rateLimitRate
 	if devMode {
 		maxReq = rateLimitRate * 2
 	}
-	api.Use(limiter.New(limiter.Config{
-		Max:        maxReq,
-		Expiration: 1 * time.Second,
-		LimitReached: func(c fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(core.ErrorResponse{
-				Error:   "rate limit exceeded",
-				Code:    core.ErrRateLimitExceeded,
-				Details: fmt.Sprintf("%d requests per second allowed", maxReq),
-			})
-		},
-	}))
+	api.Use(perClient(maxReq, time.Second, fmt.Sprintf("%d requests per second allowed", maxReq)))
 
 	api.Use(contentTypeValidator)
 
@@ -235,31 +177,32 @@ func NewFiberApp(proc *processor.Processor, svc *service.Service, opts Options) 
 	api.Get("/archive", h.GetArchive)
 	api.Get("/archive/collections", h.GetCollections)
 	// Importing replays a whole game through the rules core: 5 a minute per IP.
-	api.Post("/games/import", AuthRequired(validateToken), limiter.New(limiter.Config{
-		Max:        5,
-		Expiration: 1 * time.Minute,
-		LimitReached: func(c fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(core.ErrorResponse{
-				Error:   "rate limit exceeded",
-				Code:    core.ErrRateLimitExceeded,
-				Details: "5 imports per minute allowed",
-			})
-		},
-	}), h.ImportGame)
+	api.Post("/games/import", AuthRequired(validateToken), perClient(5, time.Minute, "5 imports per minute allowed"), h.ImportGame)
 	// An analysis is a search of about a second on one engine: 30 a minute per IP.
-	api.Post("/analysis", AuthRequired(validateToken), limiter.New(limiter.Config{
-		Max:        30,
-		Expiration: 1 * time.Minute,
-		LimitReached: func(c fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(core.ErrorResponse{
-				Error:   "rate limit exceeded",
-				Code:    core.ErrRateLimitExceeded,
-				Details: "30 analyses per minute allowed",
-			})
-		},
-	}), h.Analyse)
+	api.Post("/analysis", AuthRequired(validateToken), perClient(30, time.Minute, "30 analyses per minute allowed"), h.Analyse)
 
 	return app
+}
+
+// perClient lets each client through most times a window and answers 429 past
+// them, saying what is allowed. A client is limit.Addr's: an IPv6 host holds a
+// whole /64, and by address it would have a budget for each of 2^64.
+func perClient(most int, window time.Duration, allowed string) fiber.Handler {
+	return limiter.New(limiter.Config{
+		Max:        most,
+		Expiration: window,
+		KeyGenerator: func(c fiber.Ctx) string {
+			addr, _ := netip.ParseAddr(c.IP())
+			return limit.Addr(addr).String()
+		},
+		LimitReached: func(c fiber.Ctx) error {
+			return c.Status(fiber.StatusTooManyRequests).JSON(core.ErrorResponse{
+				Error:   "rate limit exceeded",
+				Code:    core.ErrRateLimitExceeded,
+				Details: allowed,
+			})
+		},
+	})
 }
 
 func contentTypeValidator(c fiber.Ctx) error {

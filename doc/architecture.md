@@ -460,6 +460,7 @@ See [`deploy/postgresql`](../deploy/postgresql) for provisioning,
 ### Rate Limiting Strategy
 - Client IP: the `-proxy-header` value (default `X-Real-IP`) only on connections
   from `-trusted-proxies`; otherwise the TCP peer
+- An IPv6 client is its /64, which one host holds whole (`auth/limit`'s `Addr`)
 - General API: 10 req/s per IP (20 in dev mode)
 - Registration: 5 req/min per IP (prevent spam accounts)
 - Login: 10 req/min per IP (prevent brute force)
